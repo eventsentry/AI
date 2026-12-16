@@ -2,7 +2,7 @@
 name: eventsentry-webreports
 description: Query EventSentry Web Reports over its URL/JSON API - event logs, syslog, process tracking, services, AD users and changes, inventory and more. Covers connecting with an API token, building query URLs, the search.query filter syntax, time ranges, paging and safe-load rules. Use whenever the user asks for data from EventSentry or Web Reports.
 doc_id: eventsentry-webreports-query-guide
-doc_version: 1.2.3
+doc_version: 1.3.0
 updated: 2026-12-16
 latest_url: https://raw.githubusercontent.com/eventsentry/AI/main/skills/eventsentry-webreports/SKILL.md
 ---
@@ -196,6 +196,12 @@ relying on other units.
 - **Precedence and case.** Operator precedence when mixing `AND` and `OR` without parentheses isn't documented:
   always group with parentheses. `log:security` matches the `Security` log, but case handling of wildcard values
   isn't confirmed.
+- **An unknown field name is ignored without an error, and you get unfiltered rows.** On logons, `username:bsmith`
+  and `anomaly:Yes` (not filter fields there) returned every user and every row. Always check that a few returned
+  rows really match the filter before you report results.
+- **An unknown `search.dateRange` returns no rows, without an error.** `Last 7 days` isn't a value (use
+  `Last week`) and returned 0 rows. Use the values in section 6. "No results" from an unusual range is not
+  evidence that nothing happened.
 - **Some row fields can't be filtered on.** Process tracking returns the parent process and command line, but the
   filter panel has no field for them. Filter those in your script.
 
@@ -212,6 +218,7 @@ The filter-panel field names. For other reports, open the report's filter panel 
 | `syslog` | `sender` `receiver` `facility` `severity` `message` `acknowledged` |
 | `servicestatus` | `startuptype` `driver` (others: see the filter panel) |
 | `adusers` | `lastlogon` `disabled` `passwordlastset` `samaccount` (others: see the filter panel) |
+| `logons` | `user` `computer` `isanomaly` (others: see the filter panel). `user` holds `DOMAIN\name`: match it with a leading wildcard, `user:*jsmith` (`user:jsmith` returns nothing) |
 | `adchanges` | `perfby` (performed by; others: see the filter panel) |
 | `validationscripts` | `script` (name) `scripttag` `result` `computer` |
 | `delimitedlogfiles` | The log definition's column names in snake_case, e.g. `status_code`, `resource` |
@@ -240,6 +247,7 @@ Values:
 | `Last 3 days` | `Last+3+days` |
 | `Last week` | `Last+week` |
 | `Custom` | With `search.from` and `search.to` in the format `2026-12-08 12:00:00 PM` (URL-encoded `2026-12-08+12%3A00%3A00+PM`). These are **not UTC**, while `dateTime` in the JSON is UTC: on our server they were 6 hours behind, and the offset may depend on the profile or user. Before trusting a narrow window, test it around a row whose time you know. |
+| Others in the browser's list | `Last 30 minutes`, `Last 3 hours`, `Last 6 hours`, `Last 12 hours`, `Last 4 days`, `Last 5 days`, `Last 2 weeks`, `Last month`, `Last 3 months`, `Last 6 months`, `Last year`, `Today`, `Yesterday`, `Last calendar month`. There is no `Last 7 days`: use `Last week` |
 | `Current` | Current-state reports, e.g. services (`servicestatus`). |
 | (validation scripts) | `validationscripts` needs a real time window such as `Last 24 hours`, which returns the latest result of each script per computer. `Current` and `undefined` return no rows. |
 | `undefined` | Inventory reports without a time: software, patches, hardware, AD users. |
@@ -253,6 +261,11 @@ The time-range dropdown in the browser shows any other values your version suppo
 - Without `search.order` some reports return rows oldest first even with `search.sort=desc`. Set the order
   when the newest rows matter.
 - For large results, page with `search.page=1,2,3…` and a fixed `search.limit` instead of `search.limit=-1`.
+- **The server can return one row more than `search.limit`** (`limit=1` gave 2 rows, `3` gave 4, `5` gave 6, on
+  events and logons). When the user asks for "the latest 3", sort newest first and use only the first 3 rows.
+- **Logons times:** `login` is UTC (`2026-12-16 17:00:17`), but `logout` is the server's local time with AM/PM
+  (`2026-12-16 11:00:46 AM`), and `"null"` while the session is still open. Convert before comparing them.
+  Sort logons with `search.order=recorddate` (the login time).
 
 ## 8. Report reference
 
@@ -360,12 +373,17 @@ for r in rows:
 | krbtgt password older than 200 days | `/adusers/json?search.type=detailed&search.limit=25&search.page=1&search.order=recorddate&search.sort=desc&search.dateRange=undefined&search.query=passwordlastset%3A%5B*+TO+200d%5D+AND+samaccount%3Akrbtgt` |
 | Enabled AD users with no logon in 45 days | `/adusers/json?search.type=detailed&search.limit=100&search.page=1&search.order=recorddate&search.sort=desc&search.dateRange=undefined&search.query=lastlogon%3A%5B*+TO+45d%5D+AND+disabled%3ANo` |
 | Services not disabled and not drivers | `/servicestatus/json?search.type=detailed&search.limit=100&search.page=1&search.order=computergroup.name&search.sort=asc&search.dateRange=Current&search.query=startuptype%3A%28-Disabled%29+AND+driver%3ANo` |
+| Latest 3 logons of a user (take the first 3 rows) | `/logons/json?search.type=detailed&search.limit=3&search.page=1&search.order=recorddate&search.sort=desc&search.dateRange=Last+week&search.query=user%3A*jsmith` |
+| Logon anomalies, last 24 hours | `/logons/json?search.type=detailed&search.limit=100&search.page=1&search.order=recorddate&search.sort=desc&search.dateRange=Last+24+hours&search.query=isanomaly%3AYes` |
+| Process anomalies, last 24 hours | `/processes/json?search.type=detailed&search.limit=100&search.page=1&search.sort=desc&search.dateRange=Last+24+hours&search.query=isanomaly%3AYes` |
+| Group membership changes, last 24 hours | `/groupaccountchanges/json?search.type=detailed&search.limit=100&search.page=1&search.sort=desc&search.dateRange=Last+24+hours&search.query=` |
 | One process name, last hour | `/processes/json?search.type=detailed&search.limit=100&search.page=1&search.dateRange=Last+hour&search.sort=desc&search.query=process%3Aw3wp.exe` |
 
 ## Changelog
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.3.0 | 2026-12-16 | Logons: query fields (`user:*name`, `isanomaly`), time formats. Unknown query fields are ignored (unfiltered rows); unknown date ranges return nothing; full date-range list; the server can return limit+1 rows; more examples. |
 | 1.2.3 | 2026-12-16 | Published at github.com/eventsentry/AI; `latest_url` filled in. |
 | 1.2.2 | 2026-12-11 | `Custom` time zone: not UTC, may depend on profile; test it. |
 | 1.2.1 | 2026-12-11 | `Custom` times are server local time; JSON times are UTC. |
