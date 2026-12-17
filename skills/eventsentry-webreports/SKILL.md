@@ -1,9 +1,9 @@
 ---
 name: eventsentry-webreports
-description: Query EventSentry Web Reports over its URL/JSON API - event logs, syslog, process tracking, services, AD users and changes, inventory and more. Covers connecting with an API token, building query URLs, the search.query filter syntax, time ranges, paging and safe-load rules. Use whenever the user asks for data from EventSentry or Web Reports.
+description: Query EventSentry Web Reports over its URL/JSON API - event logs, syslog, process tracking, services, AD users and changes, inventory (including browser extensions) and more. Covers connecting with an API token, building query URLs, the search.query filter syntax, time ranges, paging and safe-load rules. Use whenever the user asks for data from EventSentry or Web Reports.
 doc_id: eventsentry-webreports-query-guide
-doc_version: 1.3.0
-updated: 2026-12-16
+doc_version: 1.4.0
+updated: 2026-12-17
 latest_url: https://raw.githubusercontent.com/eventsentry/AI/main/skills/eventsentry-webreports/SKILL.md
 ---
 
@@ -63,7 +63,7 @@ against EventSentry Web Reports in December 2026.
 Worked example: "latest 5 event log entries from WEB01".
 
 ```powershell
-$base  = $env:ES_WEBREPORTS_URL
+$base  = $env:ES_WEBREPORTS_URL.TrimEnd('/')
 $q     = [uri]::EscapeDataString('computer:WEB01')
 $url   = "$base/events/json?search.type=detailed&search.limit=5&search.page=1&search.order=eventtime&search.sort=desc&search.dateRange=Last+24+hours&search.query=$q"
 $rows  = (Invoke-RestMethod $url -TimeoutSec 120 -Headers @{
@@ -81,10 +81,14 @@ If it returns nothing, repeat once with `search.dateRange=Last+week`.
 1. **The Web Reports address:** hostname or IP and port, exactly as used in the browser, e.g.
    `https://webreports.example.com:8443` or `http://192.0.2.10`.
 2. **An API token.** To create one:
-   1. Sign in to Web Reports with an account allowed to change settings.
-   2. Open **Settings → Security & Accounts**.
+   1. Sign in to Web Reports as an administrator (an account with the **Manage Accounts** privilege).
+   2. Open **Settings → Security & Accounts** and select the user the agent will use. Best is a dedicated user
+      that only sees the computer groups and pages the agent needs: the token has that user's permissions.
    3. At the bottom right of the page, under **API Access**, click **Generate Token**.
    4. Copy the token from the field that appears.
+
+   A user without Manage Accounts can't create its own token: **Settings → Preferences** shows the button, but
+   it answers "Access Denied" (tested on 6.0.1.84). An administrator creates it as above.
 
 ### Connection details
 
@@ -215,6 +219,7 @@ The filter-panel field names. For other reports, open the report's filter panel 
 | `events` | `computer` `source` `id` `log` `category` `type` `user` `group` `os` `filter` `acknowledged` `requireacknowledge` |
 | `processes` | `computer` `process` `path` `user` `logonid` `group` `computertype` `issigned` `isanomaly` `tokenelevation` |
 | `patchinventory` | `computer` `application` `version` `publisher` `pending` `downloaded` `os` `group` `is64bit` |
+| `browserstatus` | `extension` `browser` `computer` `group` `version` `publisher` `enabled` |
 | `syslog` | `sender` `receiver` `facility` `severity` `message` `acknowledged` |
 | `servicestatus` | `startuptype` `driver` (others: see the filter panel) |
 | `adusers` | `lastlogon` `disabled` `passwordlastset` `samaccount` (others: see the filter panel) |
@@ -234,6 +239,9 @@ Values:
   without the `#`; the JSON `scriptTags` field lists all of a script's tags as `#tag #tag …`. Tags name the
   compliance frameworks, e.g. `nist800-171-server`, `nist800-171-desktop`, `nist800-53-server`, `cmmc2-l2-desktop`,
   `stig-high-server`, `stig-medium-desktop`, `security-server`, `bestpractice-desktop`.
+- Browser extensions: `extension:"*password*"` matches extension names containing password, and
+  `browser:"Google Chrome"` selects Chrome. Use `enabled:Yes` or `enabled:No` (JSON `enabled` is a string,
+  e.g. `"1"` for enabled).
 - Yes/no fields: see the syntax table. The JSON can show yet another form (`driver` is `0` in the JSON).
 
 ## 6. Time ranges
@@ -250,14 +258,14 @@ Values:
 | Others in the browser's list | `Last 30 minutes`, `Last 3 hours`, `Last 6 hours`, `Last 12 hours`, `Last 4 days`, `Last 5 days`, `Last 2 weeks`, `Last month`, `Last 3 months`, `Last 6 months`, `Last year`, `Today`, `Yesterday`, `Last calendar month`. There is no `Last 7 days`: use `Last week` |
 | `Current` | Current-state reports, e.g. services (`servicestatus`). |
 | (validation scripts) | `validationscripts` needs a real time window such as `Last 24 hours`, which returns the latest result of each script per computer. `Current` and `undefined` return no rows. |
-| `undefined` | Inventory reports without a time: software, patches, hardware, AD users. |
+| `undefined` | Inventory reports without a time: software, patches, hardware, AD users, browser extensions (`browserstatus`). |
 
 The time-range dropdown in the browser shows any other values your version supports; copy them from a page URL.
 
 ## 7. Sorting and paging
 
 - `search.order=<column>&search.sort=desc`, plus `search.order2` / `search.sort2`. Columns: `eventtime`
-  (events), `recorddate`, `computer.name`, `computergroup.name`.
+  (events), `recorddate`, `computer.name`, `computergroup.name`, `extension.name` (browser extensions).
 - Without `search.order` some reports return rows oldest first even with `search.sort=desc`. Set the order
   when the newest rows matter.
 - For large results, page with `search.page=1,2,3…` and a fixed `search.limit` instead of `search.limit=-1`.
@@ -282,6 +290,7 @@ The time-range dropdown in the browser shows any other values your version suppo
 | Registry tracking | `registrytracking` | `dateTime` `computer` `registryPath` `registryValueName` `action` `valueBefore` `valueAfter` `user` `callerFile` `callerPath` … |
 | Patch inventory | `patchinventory` | `computer` `application` `version` `publisher` `installDate` `pending` `downloaded` `endofLife` … |
 | Software inventory | `softwareinventory` | Same keys as patch inventory |
+| Browser extension inventory | `browserstatus` | `extension` `group` `dateTime` `version` `computer` `enabled` `publisher` `browser` |
 | Group membership changes | `groupaccountchanges` | `dateTime` `computer` `eventID` `action` `accountGroup` `memberName` `callerAccount` `sourceIP` … |
 | User account changes | `useraccountchanges` | |
 | Scheduled tasks | `scheduledtasks` | `dateTime` `computer` `task` `user` `state` `actions` `triggers` `lastRunTime` `lastRunResult` |
@@ -309,6 +318,16 @@ Other report paths follow the same pattern (the path is the part of the page URL
 
 Not every page has a JSON version: **Process Activity** (`processactivity`) returns 404; use `processes`
 instead. If a path returns 404, take the report's address from the browser to check it.
+
+### Browser extension inventory
+
+Use `/browserstatus/json` to retrieve installed web browser extensions across monitored computers. The report
+includes Google Chrome, Microsoft Edge and Mozilla Firefox. Use `search.dateRange=undefined` for the inventory
+and `search.order=extension.name` to sort by extension name. The JSON contains the extension name, version,
+browser, enabled status, publisher, computer, group and inventory timestamp. Publisher can be empty. Identical
+rows can occur, so count distinct computers when answering how many computers have an extension installed.
+
+The endpoint and query fields were checked against the public EventSentry demo in December 2026.
 
 ### Delimited log files
 
@@ -351,7 +370,7 @@ Python 3:
 ```python
 import os, urllib.parse, requests
 
-base, token = os.environ["ES_WEBREPORTS_URL"], os.environ["ES_WEBREPORTS_TOKEN"]
+base, token = os.environ["ES_WEBREPORTS_URL"].rstrip("/"), os.environ["ES_WEBREPORTS_TOKEN"]
 query = "process:(powershell.exe OR cmd.exe)"
 url = (f"{base}/processes/json?search.type=detailed&search.limit=200&search.page=1"
        f"&search.dateRange=Last+hour&search.sort=desc&search.query={urllib.parse.quote(query)}")
@@ -370,6 +389,8 @@ for r in rows:
 | Events in a fixed window | `/events/json?search.type=detailed&search.limit=500&search.page=1&search.order=eventtime&search.sort=desc&search.dateRange=Custom&search.from=2026-12-08+12%3A00%3A00+PM&search.to=2026-12-08+11%3A59%3A59+PM&search.query=` |
 | Failed NIST 800-171 server checks, last 3 days | `/validationscripts/json?search.type=detailed&search.limit=100&search.page=1&search.sort=desc&search.dateRange=Last+3+days&search.query=scripttag%3Anist800-171-server+AND+result%3AFailed` |
 | All installed patches | `/patchinventory/json?search.type=detailed&search.limit=-1&search.page=1&search.dateRange=undefined&search.query=` |
+| Installed browser extensions | `/browserstatus/json?search.type=detailed&search.limit=100&search.page=1&search.dateRange=undefined&search.order=extension.name&search.sort=asc&search.query=` |
+| Enabled Chrome extensions | `/browserstatus/json?search.type=detailed&search.limit=100&search.page=1&search.dateRange=undefined&search.order=extension.name&search.sort=asc&search.query=browser%3A%22Google%20Chrome%22+AND+enabled%3AYes` |
 | krbtgt password older than 200 days | `/adusers/json?search.type=detailed&search.limit=25&search.page=1&search.order=recorddate&search.sort=desc&search.dateRange=undefined&search.query=passwordlastset%3A%5B*+TO+200d%5D+AND+samaccount%3Akrbtgt` |
 | Enabled AD users with no logon in 45 days | `/adusers/json?search.type=detailed&search.limit=100&search.page=1&search.order=recorddate&search.sort=desc&search.dateRange=undefined&search.query=lastlogon%3A%5B*+TO+45d%5D+AND+disabled%3ANo` |
 | Services not disabled and not drivers | `/servicestatus/json?search.type=detailed&search.limit=100&search.page=1&search.order=computergroup.name&search.sort=asc&search.dateRange=Current&search.query=startuptype%3A%28-Disabled%29+AND+driver%3ANo` |
@@ -383,6 +404,8 @@ for r in rows:
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.4.0 | 2026-12-17 | Browser extension inventory (`browserstatus`): JSON fields, search filters, sorting, time range and examples. |
+| 1.3.1 | 2026-12-16 | Token: an administrator creates it for the agent's user (users without Manage Accounts get Access Denied); examples drop a trailing slash from `ES_WEBREPORTS_URL`. |
 | 1.3.0 | 2026-12-16 | Logons: query fields (`user:*name`, `isanomaly`), time formats. Unknown query fields are ignored (unfiltered rows); unknown date ranges return nothing; full date-range list; the server can return limit+1 rows; more examples. |
 | 1.2.3 | 2026-12-16 | Published at github.com/eventsentry/AI; `latest_url` filled in. |
 | 1.2.2 | 2026-12-11 | `Custom` time zone: not UTC, may depend on profile; test it. |
